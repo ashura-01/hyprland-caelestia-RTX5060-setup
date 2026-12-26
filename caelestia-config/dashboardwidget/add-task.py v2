@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+import datetime as dt, fcntl, json, os, subprocess, sys, time
+from pathlib import Path
+from PySide6.QtCore import QProcess, Qt
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCalendarWidget, QDialog,
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout)
+
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+FILE = STATE / "caelestia/tasks.json"
+BASE = FILE.with_name("tasks.synced.json")  # list as of the last sync
+URI = Path.home() / ".config/caelestia/mongo-uri"
+DUE = (("No date", None), ("Today", 0), ("Tomorrow", 1), ("Pick date", "pick"))
+
+
+def add(text, due):
+    data = json.loads(FILE.read_text()) if FILE.exists() else {}
+    data.setdefault("tasks", []).append(
+        {"id": str(time.time_ns()), "text": text, "done": False, "due": due})
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    tmp.replace(FILE)
+
+
+def read(path):
+    return json.loads(path.read_text()).get("tasks", []) if path.exists() else []
+
+
+def write(path, tasks):
+    tmp = path.with_suffix(".new")
+    tmp.write_text(json.dumps({"tasks": tasks}, indent=2))
+    tmp.replace(path)
+
+
+def merge(base, local, remote):
+    """Three-way merge by task id, so ticks and deletes carry across devices."""
+    b, l, r = ({t["id"]: t for t in x} for x in (base, local, remote))
+    out = []
+    for i in sorted(set(l) | set(r)):
+        old, mine, theirs = b.get(i), l.get(i), r.get(i)
+        if mine == old:
+            task = theirs          # only the cloud changed it
+        elif theirs == old:
+            task = mine            # only this device changed it
+        else:
+            task = mine or theirs  # both changed: keep it, this device wins
+        if task:
+            out.append(task)
+    return out
+
+
+def sync(col):
+    from pymongo.errors import DuplicateKeyError
+
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(FILE.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for _ in range(5):
+            local = read(FILE)
+            doc = col.find_one({"_id": "tasks"})
+            base = read(BASE) if doc else []  # empty cloud must not delete anything
+            version = doc["version"] if doc else 0
+            merged = merge(base, local, doc["tasks"] if doc else [])
+            try:
+                col.replace_one({"_id": "tasks", "version": version},
+                                {"version": version + 1, "tasks": merged}, upsert=True)
+            except DuplicateKeyError:
+                continue  # another device synced first
+            if read(FILE) != local:
+                continue  # changed here while syncing
+            write(FILE, merged)
+            write(BASE, merged)
+            return len(merged)
+    raise RuntimeError("tasks kept changing, run sync again")
+
+
+def run_sync():
+    try:
+        from pymongo import MongoClient
+
+        client = MongoClient(URI.read_text().strip(), serverSelectionTimeoutMS=8000)
+        print(f"Synced {sync(client['todo']['lists'])} tasks")
+    except Exception as e:  # offline, bad address, missing library
+        msg = f"{type(e).__name__}: {e}"[:200]
+        subprocess.run(["notify-send", "Todo sync failed", msg], check=False)
+        sys.exit("Sync failed: " + msg)
+
+
+def style():
+    c = {"primary": "cfbcff", "onPrimary": "381e72", "surface": "141218",
+         "surfaceContainerHigh": "2b2930", "onSurface": "e6e0e9",
+         "onSurfaceVariant": "cac4d0", "outlineVariant": "49454f"}
+    try:  # follow the current Caelestia scheme if there is one
+        c.update(json.loads((STATE / "caelestia/scheme.json").read_text())["colours"])
+    except (OSError, ValueError, KeyError):
+        pass
+    css = """
+    QDialog { background: #surface; }
+    QLabel { color: #onSurface; font-size: 20px; font-weight: 600; }
+    QLineEdit { background: #surfaceContainerHigh; color: #onSurface; font-size: 14px;
+        border: 2px solid transparent; border-radius: 16px; padding: 11px 14px; }
+    QLineEdit:focus { border-color: #primary; }
+    QPushButton { border-radius: 16px; padding: 7px 16px; font-size: 13px;
+        background: transparent; color: #primary; border: 1px solid transparent; }
+    QPushButton:hover, QPushButton:focus { background: #surfaceContainerHigh; }
+    QPushButton#chip { color: #onSurfaceVariant; border-color: #outlineVariant; }
+    QPushButton#chip:checked { background: #primary; color: #onPrimary; border-color: #primary; }
+    QPushButton#save, QPushButton#save:hover { background: #primary; color: #onPrimary; padding: 7px 24px; }
+    QCalendarWidget QWidget { background: #surfaceContainerHigh; color: #onSurface;
+        alternate-background-color: #surfaceContainerHigh; }
+    QCalendarWidget QAbstractItemView { selection-background-color: #primary;
+        selection-color: #onPrimary; outline: 0; }
+    QCalendarWidget QAbstractItemView:disabled { color: #outlineVariant ; }
+    QCalendarWidget QToolButton { color: #onSurface; padding: 4px 10px; border-radius: 10px; }
+    """
+    for name in sorted(c, key=len, reverse=True):
+        css = css.replace("#" + name + ";", "#" + c[name] + ";").replace("#" + name + " ", "#" + c[name] + " ")
+    return css
+
+
+def main():
+    if {"-sync", "--sync"} & set(sys.argv[1:]):
+        return run_sync()
+    app = QApplication(sys.argv)
+    app.setDesktopFileName("add-task")  # window class for Hyprland rules
+    app.setStyleSheet(style())
+    win = QDialog()
+    win.setWindowTitle("Add task")
+    win.setMinimumWidth(380)
+    box = QVBoxLayout(win)
+    box.setContentsMargins(22, 20, 22, 18)
+    box.setSpacing(14)
+    text = QLineEdit(placeholderText="What needs doing?")
+    box.addWidget(QLabel("New task"))
+    box.addWidget(text)
+
+    chips = QHBoxLayout()
+    due = QButtonGroup(win)  # button id = index in DUE
+    for i, (label, _) in enumerate(DUE):
+        chip = QPushButton(label, objectName="chip", checkable=True, autoDefault=False)
+        due.addButton(chip, i)
+        chips.addWidget(chip)
+    due.button(len(DUE) - 1).setMinimumWidth(100)
+    due.button(0).setChecked(True)
+    chips.addStretch()
+    box.addLayout(chips)
+
+    today = dt.date.today()
+    calendar = QCalendarWidget()
+    calendar.setMinimumDate(today)
+    calendar.setGridVisible(False)
+    calendar.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
+    for day in (Qt.Saturday, Qt.Sunday):  # no red weekends
+        calendar.setWeekdayTextFormat(day, calendar.weekdayTextFormat(Qt.Monday))
+    calendar.hide()
+    box.addWidget(calendar)
+
+    def pick(button, checked):
+        if not checked:
+            return
+        calendar.setVisible(DUE[due.id(button)][1] == "pick")
+        win.adjustSize()
+
+    def picked(date):
+        chip = due.button(len(DUE) - 1)
+        chip.setText(date.toString("d MMM" if date.year() == today.year else "d MMM yy"))
+
+    due.buttonToggled.connect(pick)
+    calendar.clicked.connect(picked)
+
+    cancel = QPushButton("Cancel", autoDefault=False)
+    ok = QPushButton("Save", objectName="save", default=True)
+    sync_button = QPushButton("Sync", autoDefault=False)
+    process = QProcess(win)
+
+    def start_sync():
+        if not URI.exists():
+            QMessageBox.information(win, "Sync not set up", f"Put your MongoDB connection string in {URI}")
+            return
+        sync_button.setEnabled(False)
+        sync_button.setText("Syncing…")
+        process.start(sys.executable, [__file__, "--sync"])
+
+    def sync_done(code, _status):
+        sync_button.setEnabled(True)
+        sync_button.setText("Synced ✓" if code == 0 else "Sync failed")
+
+    sync_button.clicked.connect(start_sync)
+    process.finished.connect(sync_done)
+
+    actions = QHBoxLayout()
+    actions.addWidget(sync_button)
+    actions.addStretch()
+    actions.addWidget(cancel)
+    actions.addWidget(ok)
+    box.addLayout(actions)
+    text.setFocus()
+
+    def save():
+        if not text.text().strip():
+            return
+        days = DUE[due.checkedId()][1]
+        if days == "pick":
+            date = calendar.selectedDate().toString("yyyy-MM-dd")
+        else:
+            date = "" if days is None else str(today + dt.timedelta(days=days))
+        try:
+            add(text.text().strip(), date)
+        except (OSError, ValueError) as e:
+            QMessageBox.critical(win, "Not saved", str(e))
+            return
+        if URI.exists():  # push in the background so the window closes at once
+            subprocess.Popen([sys.executable, __file__, "--sync"], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        win.accept()
+
+    ok.clicked.connect(save)
+    cancel.clicked.connect(win.reject)
+    win.show()
+    app.exec()
+
+
+if __name__ == "__main__":
+    main()
