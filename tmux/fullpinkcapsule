@@ -1,0 +1,80 @@
+# ==============================================================================
+#  TMUX CONFIGURATION — Whitish-Purple Mocha (Slim Capsules)
+# ==============================================================================
+
+set -g history-limit 50000
+
+# ==============================================================================
+#  1. KEYBINDINGS & NAVIGATION
+# ==============================================================================
+bind | split-window -h -c "#{pane_current_path}"
+bind - split-window -v -c "#{pane_current_path}"
+
+bind -n M-Left  select-pane -L
+bind -n M-Right select-pane -R
+bind -n M-Up    select-pane -U
+bind -n M-Down  select-pane -D
+
+# Rename window with a clean prompt (restores status bar after confirming)
+bind , run-shell '
+  tmux set -g @prev_status_left "$(tmux show -gv status-left)"
+  tmux set -g @prev_status_right "$(tmux show -gv status-right)"
+  tmux set -g @prev_win_fmt "$(tmux show -gv window-status-format)"
+  tmux set -g @prev_win_cur_fmt "$(tmux show -gv window-status-current-format)"
+  tmux set -g @prev_msg_style "$(tmux show -gv message-style)"
+  tmux set -g @prev_msg_cmd_style "$(tmux show -gv message-command-style)"
+
+  tmux set -g status-left ""
+  tmux set -g status-right ""
+  tmux setw -g window-status-format ""
+  tmux setw -g window-status-current-format ""
+  tmux set -g message-style "fg=#C0B3FC,bg=default,bold"
+  tmux set -g message-command-style "fg=#C0B3FC,bg=default,bold"
+
+  tmux command-prompt -I "#W" -p "Rename window:" "rename-window -- \"%%\" ; run-shell \"tmux set -g status-left \\\"\\\$(tmux show -gv @prev_status_left)\\\"; tmux set -g status-right \\\"\\\$(tmux show -gv @prev_status_right)\\\"; tmux setw -g window-status-format \\\"\\\$(tmux show -gv @prev_win_fmt)\\\"; tmux setw -g window-status-current-format \\\"\\\$(tmux show -gv @prev_win_cur_fmt)\\\"; tmux set -g message-style \\\"\\\$(tmux show -gv @prev_msg_style)\\\"; tmux set -g message-command-style \\\"\\\$(tmux show -gv @prev_msg_cmd_style)\\\"\""
+'
+
+# Disable Ctrl+drag floating panes (keep Ctrl+click swap)
+unbind -n C-MouseDrag1Pane
+unbind -n C-MouseDrag1Empty
+bind -n C-MouseDown1Pane swap-pane -s '{mouse}' -t '{active}'
+
+# ==============================================================================
+#  2. GENERAL STATUS BAR BEHAVIOR
+# ==============================================================================
+set -g status-position bottom
+set -g status-justify centre
+set -g status-interval 2
+set -g status-style "bg=default,none"
+
+# ==============================================================================
+#  3. PANE BORDERS, COPY MODE & COMMAND MESSAGES
+# ==============================================================================
+set -g pane-border-style "fg=#534C61"
+set -g pane-active-border-style "fg=#857DAB"
+set -g mode-style "fg=#1e1e2e,bg=#cdd6f4"
+
+set -g message-style "fg=#C0B3FC,bg=default,bold"
+set -g message-command-style "fg=#C0B3FC,bg=default,bold"
+
+# ==============================================================================
+#  4. STATUS BAR — LEFT & RIGHT MODULES
+# ==============================================================================
+set -g status-left-length 100
+set -g status-left "#[fg=#D7B8FF,bg=default]#[fg=#C0B3FC,bg=default,bold] #S #[fg=#FFC9C9,bg=default,bold]  #{?USER,#{USER},#(id -un)}:#H#[fg=default]"
+
+set -g status-right-length 120
+set -g status-right "#(VPN_IP=\$(ip -4 addr show dev tun0 2>/dev/null | awk '/inet / {print \$2}' | cut -d/ -f1); if [ -z \"\$VPN_IP\" ]; then VPN_IP=\$(ip -4 addr show dev wg0 2>/dev/null | awk '/inet / {print \$2}' | cut -d/ -f1); fi; if [ -n \"\$VPN_IP\" ]; then echo \"#[fg=#A6E3A1,bold] \$VPN_IP\"; else SYS_IP=\$(ip -4 addr show 2>/dev/null | awk '/inet / && !/127.0.0.1/ {print \$2}' | cut -d/ -f1 | head -n 1); if [ -n \"\$SYS_IP\" ]; then echo \"#[fg=#FFC9C9,bold] \$SYS_IP\"; else echo \"#[fg=#F38BA8,bold]❌ Offline\"; fi; fi)  #[fg=#C0B3FC,bg=default,bold] %I:%M %p#[fg=default] "
+
+# ==============================================================================
+#  5. WINDOW TABS (SLIM SLANTED CAPSULES)
+# ==============================================================================
+setw -g window-status-style "bg=default"
+setw -g window-status-current-style "bg=default"
+setw -g window-status-separator " "
+
+# Inactive: blends into the dark bar with muted ash text
+setw -g window-status-format "#[fg=#1C1924,bg=default]#[fg=#766F85,bg=#1C1924] #W #[fg=#4E485C]•#[fg=#766F85] #I #[fg=#1C1924,bg=default]"
+
+# Active: icy-white pill + muted plum index cap
+setw -g window-status-current-format "#[fg=#C6B7F4,bg=default]#[fg=#121017,bg=#C6B7F4,bold] #W #{?window_zoomed_flag,🔍,}#[fg=#6B5B9E,bg=#C6B7F4,nobold]•#[fg=#121017,bg=#C6B7F4,bold] #I #[fg=#C6B7F4,bg=default]"
