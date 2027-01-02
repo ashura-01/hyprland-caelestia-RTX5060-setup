@@ -226,8 +226,8 @@ if not ok or type(scheme) ~= "table" then
         hl.bind(mainMod .. " + TAB",       hl.dsp.global("caelestia:showall"))
         hl.bind(mainMod .. " + L",         hl.dsp.global("caelestia:lock"))
         hl.bind(mainMod .. " + SHIFT + N", hl.dsp.global("caelestia:clearNotifs"))
-        hl.bind("Print",       hl.dsp.exec_cmd('caelestia screenshot region -s "$HOME/Pictures/screenshot-$(date +%Y%m%d-%H%M%S).png" -c'))
-        hl.bind("SHIFT + Print", hl.dsp.exec_cmd('caelestia screenshot region -s "$HOME/Pictures/screenshot-$(date +%Y%m%d-%H%M%S).png" -c'))
+        hl.bind("Print",       hl.dsp.exec_cmd('caelestia screenshot region -s "$HOME/Pictures/Screenshots/screenshot-$(date +%Y%m%d-%H%M%S).png" -c'))
+        hl.bind("SHIFT + Print", hl.dsp.exec_cmd('caelestia screenshot region -s "$HOME/Pictures/Screenshots/screenshot-$(date +%Y%m%d-%H%M%S).png" -c'))
 
         --------------------------------------------------------------------------------
         -------- KEYBINDS_FOCUS --------------------------------------------------------
